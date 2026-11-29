@@ -13,10 +13,10 @@ func TestPageviewStatsIsolatedBySite(t *testing.T) {
 	s.now = func() time.Time { return now }
 
 	// 博客（site=''）两条；ask 站三条（两访客）。
-	_ = s.RecordPageview("", "/blog/a", "", "h1", "ua")
-	_ = s.RecordPageview("", "/blog/a", "", "h2", "ua")
+	_ = s.RecordPageview("", "/blog/a", "", "h1", "ua", "")
+	_ = s.RecordPageview("", "/blog/a", "", "h2", "ua", "")
 	for _, ip := range []string{"h1", "h1", "h3"} {
-		_ = s.RecordPageview("ask.xiaowenz.com", "/q", "https://g.com", ip, "ua")
+		_ = s.RecordPageview("ask.xiaowenz.com", "/q", "https://g.com", ip, "ua", "")
 	}
 
 	pv, uv, err := s.PageviewStats("", now.Add(-24*time.Hour).Unix())
@@ -43,9 +43,9 @@ func TestPathStatsScopedBySite(t *testing.T) {
 	s := newTestStore(t)
 	now := time.Now()
 	s.now = func() time.Time { return now }
-	_ = s.RecordPageview("", "/same", "", "h1", "ua")
-	_ = s.RecordPageview("card.xiaowenz.com", "/same", "", "h2", "ua")
-	_ = s.RecordPageview("card.xiaowenz.com", "/same", "", "h3", "ua")
+	_ = s.RecordPageview("", "/same", "", "h1", "ua", "")
+	_ = s.RecordPageview("card.xiaowenz.com", "/same", "", "h2", "ua", "")
+	_ = s.RecordPageview("card.xiaowenz.com", "/same", "", "h3", "ua", "")
 
 	paths, err := s.PathStats("", 0, 10)
 	if err != nil {
@@ -69,9 +69,9 @@ func TestRollupAndCompactPerSite(t *testing.T) {
 	now := time.Date(2026, 11, 8, 9, 0, 0, 0, time.Local)
 	yesterday := now.AddDate(0, 0, -1)
 	s.now = func() time.Time { return yesterday.Add(time.Hour) }
-	_ = s.RecordPageview("", "/a", "", "h1", "ua")
-	_ = s.RecordPageview("ask.xiaowenz.com", "/q", "", "h2", "ua")
-	_ = s.RecordPageview("ask.xiaowenz.com", "/q", "", "h3", "ua")
+	_ = s.RecordPageview("", "/a", "", "h1", "ua", "")
+	_ = s.RecordPageview("ask.xiaowenz.com", "/q", "", "h2", "ua", "")
+	_ = s.RecordPageview("ask.xiaowenz.com", "/q", "", "h3", "ua", "")
 
 	s.now = func() time.Time { return now }
 	if _, _, err := s.CompactPageviews(s.now(), 365*24*time.Hour); err != nil {
@@ -102,17 +102,17 @@ func TestSiteStatsWindows(t *testing.T) {
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, time.Local)
 	// ask：今天 2 PV/2 UV；3 天前 1 PV；20 天前 5 PV（只进 30 天窗）。
 	s.now = func() time.Time { return now.Add(-time.Hour) }
-	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua")
-	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a2", "ua")
+	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua", "")
+	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a2", "ua", "")
 	s.now = func() time.Time { return now.AddDate(0, 0, -3) }
-	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua")
+	_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua", "")
 	s.now = func() time.Time { return now.AddDate(0, 0, -20) }
 	for i := 0; i < 5; i++ {
-		_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua")
+		_ = s.RecordPageview("ask.xiaowenz.com", "/", "", "a1", "ua", "")
 	}
 	// card：只有 6 天前一条（近 7 天窗口 = [今天-6, 今天]，含边界）。
 	s.now = func() time.Time { return now.AddDate(0, 0, -6) }
-	_ = s.RecordPageview("card.xiaowenz.com", "/", "", "c1", "ua")
+	_ = s.RecordPageview("card.xiaowenz.com", "/", "", "c1", "ua", "")
 
 	s.now = func() time.Time { return now }
 	if _, _, err := s.CompactPageviews(s.now(), 365*24*time.Hour); err != nil {

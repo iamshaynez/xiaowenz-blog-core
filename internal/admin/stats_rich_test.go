@@ -18,7 +18,7 @@ func TestStatsPageRichAnalytics(t *testing.T) {
 		{"/blog/rocket.html", "", "ip1"},
 		{"/episodes/ep001", "", "ip3"},
 	} {
-		if err := fx.store.RecordPageview("", x.path, x.ref, x.ip, "ua"); err != nil {
+		if err := fx.store.RecordPageview("", x.path, x.ref, x.ip, "ua", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -56,7 +56,7 @@ func TestStatsPageRichAnalytics(t *testing.T) {
 // "刚才谁在读什么"要一眼可见。
 func TestStatsPage24hQuickRange(t *testing.T) {
 	fx := newAdminFixture(t)
-	if err := fx.store.RecordPageview("", "/blog/fresh.html", "https://x.com", "ip1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("", "/blog/fresh.html", "https://x.com", "ip1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,11 +86,11 @@ func TestStatsPageMultiSiteOverview(t *testing.T) {
 	fx := newAdminFixture(t)
 	fx.store.PVRetention = 30 * 24 * time.Hour
 	// 博客今天一条、ask 站今天两条。
-	if err := fx.store.RecordPageview("", "/blog/a", "", "h1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("", "/blog/a", "", "h1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, ip := range []string{"a1", "a2"} {
-		if err := fx.store.RecordPageview("ask.xiaowenz.com", "/q", "", ip, "ua"); err != nil {
+		if err := fx.store.RecordPageview("ask.xiaowenz.com", "/q", "", ip, "ua", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,10 +116,10 @@ func TestStatsPageMultiSiteOverview(t *testing.T) {
 func TestStatsPageSiteFilter(t *testing.T) {
 	fx := newAdminFixture(t)
 	fx.store.PVRetention = 30 * 24 * time.Hour
-	if err := fx.store.RecordPageview("", "/blog/only.html", "", "h1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("", "/blog/only.html", "", "h1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := fx.store.RecordPageview("ask.xiaowenz.com", "/ask/only.html", "", "a1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("ask.xiaowenz.com", "/ask/only.html", "", "a1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,10 +149,10 @@ func TestStatsPageSiteFilter(t *testing.T) {
 func TestStatsPageSiteSwitchLinks(t *testing.T) {
 	fx := newAdminFixture(t)
 	fx.store.PVRetention = 30 * 24 * time.Hour
-	if err := fx.store.RecordPageview("ask.xiaowenz.com", "/q", "", "a1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("ask.xiaowenz.com", "/q", "", "a1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := fx.store.RecordPageview("", "/blog/a", "", "h1", "ua"); err != nil {
+	if err := fx.store.RecordPageview("", "/blog/a", "", "h1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 

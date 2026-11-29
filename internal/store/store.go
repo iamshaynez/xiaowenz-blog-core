@@ -664,17 +664,18 @@ func (s *Store) SentSubscriberIDs(newsletterID int64) (map[int64]bool, error) {
 // RecordDownloadDedup records a download unless the same (slug, ip_hash)
 // already has a row on the current UTC day. Returns true when counted.
 // The check and the insert are one atomic statement: two statements would
-// interleave between pooled connections and double-count.
-func (s *Store) RecordDownloadDedup(slug, ipHash, ua, referer string) (bool, error) {
+// interleave between pooled connections and double-count. country is the
+// caller-resolved CF-IPCountry value ("" = unknown).
+func (s *Store) RecordDownloadDedup(slug, ipHash, ua, referer, country string) (bool, error) {
 	now := s.now().UTC()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix()
 	res, err := s.db.Exec(
-		`INSERT INTO downloads (slug, ip_hash, ua, referer, created_at)
-		 SELECT ?, ?, ?, ?, ?
+		`INSERT INTO downloads (slug, ip_hash, ua, referer, created_at, country)
+		 SELECT ?, ?, ?, ?, ?, ?
 		 WHERE NOT EXISTS (
 		   SELECT 1 FROM downloads WHERE slug=? AND ip_hash=? AND created_at>=?
 		 )`,
-		slug, ipHash, ua, referer, now.Unix(), slug, ipHash, dayStart)
+		slug, ipHash, ua, referer, now.Unix(), country, slug, ipHash, dayStart)
 	if err != nil {
 		return false, fmt.Errorf("record download: %w", err)
 	}
@@ -707,11 +708,15 @@ func (s *Store) DownloadStats(since int64) (map[string]int, error) {
 
 // RecordPageview inserts one pageview row. site is the beacon origin host
 // ("" = the blog itself). Only the device class of the UA is stored — the hot
-// layer never needs the full string.
-func (s *Store) RecordPageview(site, path, referrer, ipHash, ua string) error {
+// layer never needs the full string. country is the caller-resolved
+// CF-IPCountry value ("" = unknown); engine/keyword are derived from the
+// referrer at write time so every dimension is a plain SQL GROUP BY.
+func (s *Store) RecordPageview(site, path, referrer, ipHash, ua, country string) error {
+	engine, keyword := classifySearch(referrer)
 	_, err := s.db.Exec(
-		`INSERT INTO pageviews (site, path, referrer, ip_hash, ua, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		site, path, referrer, ipHash, deviceClass(ua), s.now().Unix())
+		`INSERT INTO pageviews (site, path, referrer, ip_hash, ua, created_at, country, engine, keyword)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		site, path, referrer, ipHash, deviceClass(ua), s.now().Unix(), country, engine, keyword)
 	if err != nil {
 		return fmt.Errorf("record pageview: %w", err)
 	}
@@ -754,6 +759,29 @@ func (s *Store) CompactPageviews(now time.Time, retention time.Duration) (rolled
 	}
 	if rolled, err = res.RowsAffected(); err != nil {
 		return 0, 0, fmt.Errorf("rollup rows affected: %w", err)
+	}
+
+	// 国家/搜索维度滚进各自永久层：同事务同 WHERE，幂等语义与 daily_stats
+	// 一致（重算非叠加），90 天窗口在明细清理后仍可出报表。
+	if _, err := tx.Exec(
+		`INSERT INTO daily_country_stats (site, day, country, pv, uv)
+		 SELECT site, date(created_at,'unixepoch','localtime'), country, COUNT(*), COUNT(DISTINCT ip_hash)
+		 FROM pageviews
+		 WHERE date(created_at,'unixepoch','localtime') < date(?,'unixepoch','localtime')
+		 GROUP BY 1, 2, 3
+		 ON CONFLICT(site, day, country) DO UPDATE SET pv=excluded.pv, uv=excluded.uv`,
+		now.Unix()); err != nil {
+		return 0, 0, fmt.Errorf("rollup country stats: %w", err)
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO daily_search_stats (site, day, engine, keyword, pv, uv)
+		 SELECT site, date(created_at,'unixepoch','localtime'), engine, keyword, COUNT(*), COUNT(DISTINCT ip_hash)
+		 FROM pageviews
+		 WHERE date(created_at,'unixepoch','localtime') < date(?,'unixepoch','localtime')
+		 GROUP BY 1, 2, 3, 4
+		 ON CONFLICT(site, day, engine, keyword) DO UPDATE SET pv=excluded.pv, uv=excluded.uv`,
+		now.Unix()); err != nil {
+		return 0, 0, fmt.Errorf("rollup search stats: %w", err)
 	}
 
 	res, err = tx.Exec(
