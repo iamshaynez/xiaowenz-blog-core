@@ -13,7 +13,7 @@ A self-hosted companion service that gives a static site (Hugo, Astro, Jekyll �
 - 💬 **Comments** — moderated by default, one-click approve/reject links in the notification email, no third-party comment SaaS
 - 🎙️ **Podcast analytics** — download counting via a Podtrac-style 302 redirect endpoint, same-day dedupe per listener
 - 🖼️ **Media hosting** — admin uploads straight to Cloudflare R2 (zero egress fees)
-- 📊 **Privacy-friendly stats** — page views without cookies; IPs are only stored as daily-rotated SHA-256 hashes; multi-site beacons (Origin-verified, console-managed domain list) turn core into a tiny self-hosted analytics for all your sites — sites keep working when core is down ([docs/multisite-stats.md](docs/multisite-stats.md), 中文)
+- 📊 **Privacy-friendly stats** — page views without cookies; IPs are only stored as daily-rotated SHA-256 hashes; country comes from Cloudflare's `CF-IPCountry` header (no local IP geolocation; requests off-Cloudflare show as unknown) and search engine + keywords are parsed from the referrer at write time (Chinese engines like Baidu/Sogou still pass terms; Google/Bing send domain only); multi-site beacons (Origin-verified, console-managed domain list) turn core into a tiny self-hosted analytics for all your sites — sites keep working when core is down ([docs/multisite-stats.md](docs/multisite-stats.md), 中文)
 - ⚙️ **Console-managed storage** — media & backup R2 targets plus the stats beacon domain list configured on the admin「系统参数」page (settings-first, `CORE_R2_*` env as per-field fallback for media); uploads and backups rebuild their clients per operation, so changes apply without a restart
 - 💾 **Zero-ops persistence** — embedded SQLite (WAL) with automatic migrations and scheduled backups to a private R2 bucket (cron editable in the console; last 7 kept; manual run + connection test)
 
@@ -88,7 +88,7 @@ Everything is an environment variable ([.env.example](.env.example)):
 | `CORE_ENV` | `dev` | `prod` enforces required vars + Secure cookies |
 | `CORE_SEND_INTERVAL_MS` | `1000` | Newsletter send pacing (ms per recipient) |
 | `CORE_STATS_CRON` | `30 3 * * *` | Stats compaction cron: roll up into daily_stats, prune raw rows past retention, VACUUM. 03:30 — ahead of the 04:00 backup so snapshots are compacted |
-| `CORE_PAGEVIEW_RETENTION_DAYS` | `30` | Days of raw pageview detail to keep (2–3650). Daily PV/UV live forever in daily_stats; path/referrer/hourly detail is bounded by this window |
+| `CORE_PAGEVIEW_RETENTION_DAYS` | `30` | Days of raw pageview detail to keep (2–3650). Daily PV/UV, per-country and per-search-engine/keyword rollups live forever in the daily_* stats tables; path/referrer/hourly detail is bounded by this window |
 | `CORE_MAILING_ADDRESS` | — | Physical address placeholder in the newsletter footer |
 | `CORE_NEWSLETTER_BIO` | — | Fallback for the newsletter footer bio block (the admin settings value wins) |
 

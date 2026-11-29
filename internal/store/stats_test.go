@@ -9,7 +9,7 @@ func TestDownloadSameDayDedupe(t *testing.T) {
 	s := newTestStore(t)
 
 	// First hit of the day: recorded as a fresh download.
-	first, err := s.RecordDownloadDedup("ep1", "iphash-a", "ua", "ref")
+	first, err := s.RecordDownloadDedup("ep1", "iphash-a", "ua", "ref", "")
 	if err != nil {
 		t.Fatalf("RecordDownloadDedup: %v", err)
 	}
@@ -17,7 +17,7 @@ func TestDownloadSameDayDedupe(t *testing.T) {
 		t.Error("first download of the day must count")
 	}
 	// Same slug + same ip_hash same day: deduped.
-	again, err := s.RecordDownloadDedup("ep1", "iphash-a", "ua", "ref")
+	again, err := s.RecordDownloadDedup("ep1", "iphash-a", "ua", "ref", "")
 	if err != nil {
 		t.Fatalf("RecordDownloadDedup again: %v", err)
 	}
@@ -25,12 +25,12 @@ func TestDownloadSameDayDedupe(t *testing.T) {
 		t.Error("same-day repeat from same ip_hash must not count")
 	}
 	// Different ip_hash counts separately.
-	other, _ := s.RecordDownloadDedup("ep1", "iphash-b", "ua", "ref")
+	other, _ := s.RecordDownloadDedup("ep1", "iphash-b", "ua", "ref", "")
 	if !other {
 		t.Error("different ip_hash must count")
 	}
 	// Different slug counts separately.
-	diff, _ := s.RecordDownloadDedup("ep2", "iphash-a", "ua", "ref")
+	diff, _ := s.RecordDownloadDedup("ep2", "iphash-a", "ua", "ref", "")
 	if !diff {
 		t.Error("different slug must count")
 	}
@@ -41,9 +41,9 @@ func TestDownloadStatsPerSlug(t *testing.T) {
 	now := time.Now()
 	s.now = func() time.Time { return now }
 
-	_, _ = s.RecordDownloadDedup("ep1", "h1", "", "")
-	_, _ = s.RecordDownloadDedup("ep1", "h2", "", "")
-	_, _ = s.RecordDownloadDedup("ep2", "h1", "", "")
+	_, _ = s.RecordDownloadDedup("ep1", "h1", "", "", "")
+	_, _ = s.RecordDownloadDedup("ep1", "h2", "", "", "")
+	_, _ = s.RecordDownloadDedup("ep2", "h1", "", "", "")
 
 	stats, err := s.DownloadStats(now.Add(-30 * 24 * time.Hour).Unix())
 	if err != nil {
@@ -70,7 +70,7 @@ func TestPageviewRecordAndStats(t *testing.T) {
 	s.now = func() time.Time { return now }
 
 	for _, pv := range [][2]string{{"/a", "h1"}, {"/a", "h2"}, {"/b", "h1"}} {
-		if err := s.RecordPageview("", pv[0], "ref", pv[1], "ua"); err != nil {
+		if err := s.RecordPageview("", pv[0], "ref", pv[1], "ua", ""); err != nil {
 			t.Fatalf("RecordPageview: %v", err)
 		}
 	}
@@ -150,12 +150,12 @@ func TestPageviewTimeseries(t *testing.T) {
 	base := time.Date(2026, 10, 27, 12, 0, 0, 0, time.Local)
 	// D1：/a 两个访客 + /b 一个访客
 	s.now = func() time.Time { return base }
-	_ = s.RecordPageview("", "/a", "https://g.com", "ip1", "ua")
-	_ = s.RecordPageview("", "/a", "", "ip2", "ua")
-	_ = s.RecordPageview("", "/b", "", "ip1", "ua")
+	_ = s.RecordPageview("", "/a", "https://g.com", "ip1", "ua", "")
+	_ = s.RecordPageview("", "/a", "", "ip2", "ua", "")
+	_ = s.RecordPageview("", "/b", "", "ip1", "ua", "")
 	// D2：/a 一个回访访客
 	s.now = func() time.Time { return base.AddDate(0, 0, 1) }
-	_ = s.RecordPageview("", "/a", "https://t.co", "ip1", "ua")
+	_ = s.RecordPageview("", "/a", "https://t.co", "ip1", "ua", "")
 
 	ts, err := s.PageviewTimeseries("", 0)
 	if err != nil {
@@ -179,7 +179,7 @@ func TestPathStatsOrdered(t *testing.T) {
 		{"/blog/hot", "ip1"}, {"/blog/hot", "ip2"}, {"/blog/hot", "ip1"},
 		{"/blog/cold", "ip1"},
 	} {
-		if err := s.RecordPageview("", x.path, "", x.ip, "ua"); err != nil {
+		if err := s.RecordPageview("", x.path, "", x.ip, "ua", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -201,7 +201,7 @@ func TestReferrerStatsGrouped(t *testing.T) {
 		{"https://google.com", "ip1"}, {"https://google.com", "ip2"},
 		{"", "ip1"}, {"", "ip3"}, {"", "ip1"},
 	} {
-		if err := s.RecordPageview("", "/p", x.ref, x.ip, "ua"); err != nil {
+		if err := s.RecordPageview("", "/p", x.ref, x.ip, "ua", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,14 +227,14 @@ func TestPageviewTimeseriesHourly(t *testing.T) {
 
 	// 10 点两条（同 ip 去重）、11 点一条。
 	s.now = func() time.Time { return base }
-	if err := s.RecordPageview("", "/a", "", "h1", "ua"); err != nil {
+	if err := s.RecordPageview("", "/a", "", "h1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordPageview("", "/a", "https://g.com", "h1", "ua"); err != nil {
+	if err := s.RecordPageview("", "/a", "https://g.com", "h1", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 	s.now = func() time.Time { return base.Add(time.Hour) }
-	if err := s.RecordPageview("", "/b", "", "h2", "ua"); err != nil {
+	if err := s.RecordPageview("", "/b", "", "h2", "ua", ""); err != nil {
 		t.Fatal(err)
 	}
 

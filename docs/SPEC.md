@@ -31,9 +31,11 @@
 - `subscribers`: id, email UNIQUE（小写归一化）, status(`pending|active|unsubscribed`), confirm_token, confirm_expires_at, unsub_token, created_at, confirmed_at, updated_at
 - `comments`: id, post_slug, author_name, author_email（不公开）, content, status(`pending|approved|rejected`), ip_hash, ua, created_at, moderated_at
 - `newsletters`: id, subject, markdown, html, post_url(导入来源文章 URL，手动撰写为空；迁移 0004), status(`draft|sending|sent|failed`), sent_count, failed_count, created_at, sent_at
-- `downloads`: id, slug, ip_hash, ua, referer, created_at ；统计口径=按 (slug, ip_hash, 日) 去重
-- `pageviews`: id, path, referrer, ip_hash, ua, site, created_at —— **有界热层**：只保留 `CORE_PAGEVIEW_RETENTION_DAYS`（默认 30）天，行宽刻意瘦身（ip_hash 16 hex、ua 只存设备分类单字符）；site 维度为多站统计预留（当前恒空串）
+- `downloads`: id, slug, ip_hash, ua, referer, created_at, country（迁移 0005，CF-IPCountry，无头=空串）；统计口径=按 (slug, ip_hash, 日) 去重
+- `pageviews`: id, path, referrer, ip_hash, ua, site, created_at, country, engine, keyword（后三列迁移 0005）—— **有界热层**：只保留 `CORE_PAGEVIEW_RETENTION_DAYS`（默认 30）天，行宽刻意瘦身（ip_hash 16 hex、ua 只存设备分类单字符）；site 维度为多站统计预留（当前恒空串）。country 取自 Cloudflare 的 `CF-IPCountry` 请求头（仅收 2 字符 `[A-Z0-9]` 形态，含 Tor 的 `T1`；不经 CF 的请求与非法值落空串=未知）；engine/keyword 在**写入时**从 referrer 解析（`store.classifySearch`：域名命中 13 家搜索引擎即记引擎，百度 `wd/word`、搜狗 `query`、360/神马 `q` 等参数尽力提取关键字并 URL-decode、截断 200 rune；非搜索来源两列皆空——Google/Bing/DDG 出于隐私策略基本只送来源域名，拿不到关键字）
 - `daily_stats`（迁移 0003）: site, day, pv, uv, PK(site, day) —— **永久日聚合层**：夜间压缩任务把完结日从 pageviews 精确重算（同日 ip_hash 去重）upsert 进来，随后清掉保留期外的明细。ip_hash 按日加盐意味着跨日访客本就不可链接：多日 UV=各日去重之和，清理明细对指标无损
+- `daily_country_stats`（迁移 0005）: site, day, country, pv, uv, PK(site, day, country) —— 国家维度的永久日聚合层，与 daily_stats 同事务同幂等语义 rollup
+- `daily_search_stats`（迁移 0005）: site, day, engine, keyword, pv, uv, PK(site, day, engine, keyword) —— 搜索维度永久日聚合层（keyword='' 表示该引擎当次无关键字；引擎总量=按 engine 对全行求和）
 - `media`: id, key UNIQUE, url, bytes, content_type, created_at
 - `send_log`: id, newsletter_id, subscriber_id, status, error, created_at
 - `settings`（KV）：`newsletter_bio` = Newsletter 页脚「我是谁 WHO AM I」多行个人介绍（空=隐藏区块；管理台「系统参数」页编辑，`CORE_NEWSLETTER_BIO` 环境变量兜底，上限 2000 字）
@@ -59,10 +61,10 @@
 - `GET /api/comments/moderate?token=` → admin 邮件里的一键 approve/reject（HMAC 签名 comment_id+action+expiry，链接 7 天有效）。`CORE_ADMIN_TOKEN` 为空时该端点整体禁用（签名密钥会退化为公开常量，必须 fail-closed）。
 
 ### 3.3 统计
-- `POST /api/pv` `{path, referrer}` → 204；尊重 `DNT: 1`（直接丢弃）；限流 60 次/分/IP（在门禁之前，未知来源同样吃 429）。
+- `POST /api/pv` `{path, referrer}` → 204；尊重 `DNT: 1`（直接丢弃）；限流 60 次/分/IP（在门禁之前，未知来源同样吃 429）。采集端另读 `CF-IPCountry` 请求头记国家（Cloudflare 覆写客户端伪造的 CF-* 头，源站可信；不经 CF 的请求落空串=未知）。
 - **多站打点门禁**：站点身份取自 **Origin 头**（浏览器跨域 POST 必带，客户端不可伪造）——`CORE_SITE_URL` 同域记为 `site=''`（博客存量连续）；管理台「系统参数」页登记的域名（settings 表 `stats_sites`，保存即时生效、无环境变量）记为其 host；其余（含无 Origin 的非浏览器请求）一律 204 静默丢弃。sendBeacon 的 text/plain 文本体按 JSON 解析（简单请求，无 CORS 预检，天然兼容多站）。接入方法见 `docs/multisite-stats.md`（内联 snippet，core 挂了不影响各站）。
 - `GET /a/{slug}.mp3` → 查 media 表 key=`audio/{slug}.mp3`：命中记 download（含 Range 请求也记，但同日同 IP 去重只算一次）→ 302 到 R2 URL；未命中 404。
-- **存储分两层**（防 DB 无界膨胀）：raw `pageviews` 只留保留期内（路径/来源/小时等明细维度的数据地基，全部按 site 隔离——管理台统计页均按博客口径 site='' 查询）；`daily_stats` 永久存逐日 PV/UV（按 site 分行）。读数规则：窗口落在保留期内走 raw 精确路径（精确到时间戳）；更宽的窗口合并 daily_stats + 尚未聚合的 raw 天（rollup 缺位自愈、同日不双计；raw 兜底按 (site, day) 对排除，他站 rollup 行不误伤本站）。夜间压缩（`CORE_STATS_CRON`，默认 `30 3 * * *`，先于 04:00 备份让快照已是压缩后的小库）：rollup → prune 同事务保序（未聚合的天绝不被删）→ 有删除时 wal_checkpoint+VACUUM（DELETE 不缩文件，VACUUM 才真还给文件系统）；启动即跑一次（部署即完成首次压缩，也补上停机错过的夜晚）。
+- **存储分两层**（防 DB 无界膨胀）：raw `pageviews` 只留保留期内（路径/来源/小时等明细维度的数据地基，全部按 site 隔离——管理台统计页均按博客口径 site='' 查询）；`daily_stats` 永久存逐日 PV/UV（按 site 分行），国家与搜索维度同理滚进 `daily_country_stats` / `daily_search_stats`。读数规则：窗口落在保留期内走 raw 精确路径（精确到时间戳）；更宽的窗口合并永久层 + 尚未聚合的 raw 天（rollup 缺位自愈、同日不双计；raw 兜底按 (site, day) 对排除，他站 rollup 行不误伤本站）。夜间压缩（`CORE_STATS_CRON`，默认 `30 3 * * *`，先于 04:00 备份让快照已是压缩后的小库）：rollup（三张聚合表）→ prune 同事务保序（未聚合的天绝不被删）→ 有删除时 wal_checkpoint+VACUUM（DELETE 不缩文件，VACUUM 才真还给文件系统）；启动即跑一次（部署即完成首次压缩，也补上停机错过的夜晚）。国家/搜索维度自 0005 迁移部署起积累，存量 raw 行不回填。
 
 ### 3.4 健康检查
 - `GET /healthz` → `{"ok":true,"db":true}`（db ping 失败则 503）。
@@ -74,7 +76,7 @@
 认证：`POST /admin/login`（口令常量时间比较）→ 签发 HMAC 签名会话 cookie（365 天，HttpOnly/Secure/SameSite=Lax；管理台为个人低频工具，长期免重登录）；`POST /admin/logout` 过期会话 cookie。中间件守卫所有 /admin/*（login 除外）。admin POST 校验 Origin 头同域。会话为无状态 HMAC 值：登出只清本浏览器 cookie，整体吊销需轮换 `CORE_ADMIN_TOKEN`。
 
 - `GET /admin` 仪表盘：active 订阅数、pending 评论数、近 30 天 PV/UV（按 ip_hash 去重）、各剧集近 30 天下载量（条形图）与最近待审评论就地审核。
-- `GET /admin/stats/html?days=1|7|30|90[&site=<host>]` 流量分析台：总量卡、**浏览时间线**（PV/UV 双柱、零流量桶补零、柱顶标 PV 数字；days=1 时切小时粒度，其余日粒度）、**热门路径 TOP 20**（PV/UV/占比）、**访问来源 TOP 20**（占比条；空 referrer 显示"直接访问"）、剧集下载量（本站专属，仅默认口径显示）、**多站总览**（各接入站今日/近 7 天/近 30 天 PV/UV，即 DAU 表；**站名为链接，点进该站过滤视图**）；四档时间窗同时作用于概要卡、时间线与路径/来源榜。`site` 缺省 = 本站博客口径（site=''）；传站点 host 时**整页**（总量/时间线/路径/来源）切到该站，窗口 chips 与返回链接保留口径。时间线与总量在 90 天窗下由 daily_stats 永久层支撑（明细清理后历史日照常出数）；路径/来源榜依赖 raw 明细，覆盖保留期（默认 30 天）。日界按进程本地时区（部署侧 `TZ` 对齐受众时区，容器镜像含 tzdata）。
+- `GET /admin/stats/html?days=1|7|30|90[&site=<host>]` 流量分析台：总量卡、**浏览时间线**（PV/UV 双柱、零流量桶补零、柱顶标 PV 数字；days=1 时切小时粒度，其余日粒度）、**每日明细**（时间线序列倒序的逐日 PV/UV 表；days=1 为逐小时行）、**热门路径 TOP 20**（PV/UV/占比）、**访问来源 TOP 20**（占比条；空 referrer 显示"直接访问"）、**国家/地区 TOP 20**（CF-IPCountry 按 PV 排序、中文名+码值、PV/UV/占比；空码显示"未知"）、**搜索引擎**（referrer 域名识别，中文名展示）、**搜索关键字 TOP 20**（写入时从 referrer 提取，百度/搜狗/360 等中文引擎为主，无记录显示占位说明）、剧集下载量（本站专属，仅默认口径显示）、**下载来源国家**（本站专属，downloads 不清理故覆盖任意窗口）、**多站总览**（各接入站今日/近 7 天/近 30 天 PV/UV，即 DAU 表；**站名为链接，点进该站过滤视图**）；四档时间窗同时作用于概要卡、时间线与各维度榜。`site` 缺省 = 本站博客口径（site=''）；传站点 host 时**整页**（总量/时间线/路径/来源/国家/搜索）切到该站，窗口 chips 与返回链接保留口径。时间线、总量与国家/搜索榜在 90 天窗下由三张永久聚合层支撑（明细清理后历史日照常出数）；路径/来源榜依赖 raw 明细，覆盖保留期（默认 30 天）。日界按进程本地时区（部署侧 `TZ` 对齐受众时区，容器镜像含 tzdata）。
 - Newsletter 删除：`POST /admin/newsletters/{id}/delete`（草稿/已发可删，**sending 在途拒删 409**；已发删除连带清理 send_log，事务内完成不留孤儿投递记录）。
 - Newsletter 从文章导入：`POST /admin/newsletters/import`（表单 `url`）→ 抓取已公网上线的博客文章，标题进主题；正文优先提取主题正文容器（玄墨 `div.article__body`，兼容 `e-content`/`itemprop=articleBody` microformats 锚点）整篇全文，经邮件化清洗（相对 URL 以文章地址绝对化、清 schema.org/script 噪音、注入邮件客户端安全的 inline style，Gmail 会 strip 外部 CSS）后落库，post_url 记录来源；容器缺失时回退摘要模式（`og:description` 导语 + 原文链接）。直接落 **draft**（绝不自动发送）。URL 的 host 必须落在 `CORE_SITE_URL` 派生的域名后缀内（如 `blog.xiaowenz.com` → 允许 `xiaowenz.com` 与 `*.xiaowenz.com`），站外一律 400（SSRF 防线）；抓取 10s 超时、正文上限 1 MiB、非 200 → 502。
 - 分发管理：`GET /admin/distribution`（媒体库入口）——feed 自检（enclosure 字节 ↔ 媒体库勾稽）、Apple 目录比对（iTunes 公开 lookup API：已收录最新一集、滞后天数、登记的 feed 域名哨兵）、小宇宙节目页配置与机制说明；平台配置（`apple_show_id`/`apple_country`/`xiaoyuzhou_url`）经 `POST /admin/distribution/settings` 存 settings 表。Apple 无可用 ping 端点，官方刷新路径是 Podcasts Connect 手动刷新；收录节奏 ≤24h。

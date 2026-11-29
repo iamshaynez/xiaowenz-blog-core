@@ -328,6 +328,84 @@ func (h *Handler) statsPage(w http.ResponseWriter, r *http.Request) {
 		refs = append(refs, RefRow{RefStat: rf, Display: display, Share: share, Width: share})
 	}
 
+	// ── 国家 / 搜索维度（与时间线同一窗口口径）──
+	countriesRaw, err := h.store.CountryStats(site, since.Unix(), 20)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	countries := make([]CountryRow, 0, len(countriesRaw))
+	for _, c := range countriesRaw {
+		share := 0
+		if pv > 0 {
+			share = c.PV * 100 / pv
+		}
+		countries = append(countries, CountryRow{Code: c.Country, Name: countryName(c.Country), PV: c.PV, UV: c.UV, Share: share, Width: share})
+	}
+
+	enginesRaw, err := h.store.SearchEngineStats(site, since.Unix(), 20)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	engines := make([]EngineRow, 0, len(enginesRaw))
+	for _, e := range enginesRaw {
+		share := 0
+		if pv > 0 {
+			share = e.PV * 100 / pv
+		}
+		engines = append(engines, EngineRow{Name: engineName(e.Engine), PV: e.PV, UV: e.UV, Share: share, Width: share})
+	}
+
+	keywordsRaw, err := h.store.SearchKeywordStats(site, since.Unix(), 20)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "query failed")
+		return
+	}
+	keywords := make([]KeywordRow, 0, len(keywordsRaw))
+	for _, k := range keywordsRaw {
+		keywords = append(keywords, KeywordRow{EngineName: engineName(k.Engine), Keyword: k.Keyword, PV: k.PV, UV: k.UV})
+	}
+
+	// 每日明细：直接复用时间线已补零的序列倒序（模板不做算术，24 小时
+	// 窗口即逐小时行），星期按行内日期换算。
+	daily := make([]DayRow, 0, len(cols))
+	for i := len(cols) - 1; i >= 0; i-- {
+		c := cols[i]
+		hourly := len(c.Day) > 10
+		label, weekday := c.Day, "—"
+		if day, err := time.ParseInLocation("2006-01-02", c.Day[:10], time.Local); err == nil {
+			label = day.Format("01-02")
+			if hourly {
+				label += " " + c.Day[11:13] + "时"
+			} else {
+				weekday = weekdays[day.Weekday()]
+			}
+		}
+		daily = append(daily, DayRow{Day: c.Day, Label: label, Weekday: weekday, PV: c.PV, UV: c.UV, Hourly: hourly})
+	}
+
+	var downloadCountries []CountryRow
+	if isBlog {
+		dlRaw, err := h.store.DownloadCountryStats(since.Unix(), 20)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "query failed")
+			return
+		}
+		downloadCountries = make([]CountryRow, 0, len(dlRaw))
+		totalDL := 0
+		for _, c := range dlRaw {
+			totalDL += c.PV
+		}
+		for _, c := range dlRaw {
+			share := 0
+			if totalDL > 0 {
+				share = c.PV * 100 / totalDL
+			}
+			downloadCountries = append(downloadCountries, CountryRow{Code: c.Country, Name: countryName(c.Country), PV: c.PV, UV: c.UV, Share: share, Width: share})
+		}
+	}
+
 	// 多站总览（DAU）：永久层按站聚合，今日数字走 raw。
 	siteRows, err := h.store.SiteStats(now.AddDate(0, 0, -29))
 	if err != nil {
@@ -358,6 +436,8 @@ func (h *Handler) statsPage(w http.ResponseWriter, r *http.Request) {
 		"Title": "统计", "PV30": pv, "UV30": uv, "Days": days, "WinLabel": winLabel,
 		"ActiveSubs": active, "PendingComments": pending, "Downloads": downloads,
 		"Timeline": cols, "Paths": paths, "Referrers": refs, "Sites": sites,
+		"Countries": countries, "Engines": engines, "Keywords": keywords,
+		"Daily": daily, "DownloadCountries": downloadCountries,
 		"SiteParam": site, "SiteLabel": siteLabel, "IsBlog": isBlog,
 	})
 }
@@ -478,6 +558,49 @@ type RefRow struct {
 	store.RefStat
 	Display      string
 	Share, Width int
+}
+
+// CountryRow / EngineRow / KeywordRow 是国家与搜索维度的展示行：中文名、
+// 占比与条宽都在 Go 侧算好。
+type CountryRow struct {
+	Code, Name   string
+	PV, UV       int
+	Share, Width int
+}
+
+type EngineRow struct {
+	Name         string
+	PV, UV       int
+	Share, Width int
+}
+
+type KeywordRow struct {
+	EngineName, Keyword string
+	PV, UV              int
+}
+
+// DayRow 是每日明细的一行：时间线序列倒序而来。Hourly 标记 24 小时窗口
+// 的逐小时行（模板据此区分行样式）。Weekday 按行内日期换算。
+type DayRow struct {
+	Day, Label, Weekday string
+	PV, UV              int
+	Hourly              bool
+}
+
+// weekdays 把 time.Weekday 换算成中文星期。
+var weekdays = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+// engineNames 把搜索引擎 id 翻成中文展示名，未收录的原样显示。
+var engineNames = map[string]string{
+	"baidu": "百度", "google": "谷歌", "bing": "必应", "sogou": "搜狗",
+	"so": "360 搜索", "sm": "神马", "yahoo": "雅虎",
+}
+
+func engineName(id string) string {
+	if name, ok := engineNames[id]; ok {
+		return name
+	}
+	return id
 }
 
 // DownloadRow 是仪表盘条形图的一行：slug、近 30 天次数、条宽百分比（模板不做算术）。

@@ -127,7 +127,7 @@ func TestNewsletterViewShowsRecipientCount(t *testing.T) {
 func recordDownload(t *testing.T, fx *adminFixture, slug string, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
-		if _, err := fx.store.RecordDownloadDedup(slug, "ip-"+slug+"-"+strings.Repeat("x", i+1), "ua", ""); err != nil {
+		if _, err := fx.store.RecordDownloadDedup(slug, "ip-"+slug+"-"+strings.Repeat("x", i+1), "ua", "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}

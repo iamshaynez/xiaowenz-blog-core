@@ -48,6 +48,28 @@
   </div>
 
   <div class="card">
+    <header><span class="t">每日明细</span><span class="hint">{{.WinLabel}}窗口 · 倒序</span></header>
+    <div class="body tight"><div class="tbl-wrap">
+    <table class="tbl" id="tbl-daily">
+      <tr><th>日期</th><th>星期</th><th style="width:90px;">PV</th><th style="width:70px;">UV</th></tr>
+      {{range .Daily}}
+      {{if .Hourly}}
+      <tr class="hourly-row" data-day="{{.Day}}">
+        <td class="mono">{{.Label}}</td><td class="dim">—</td>
+        <td class="num"><b>{{.PV}}</b></td><td class="num dim">{{.UV}}</td>
+      </tr>
+      {{else}}
+      <tr class="daily-row" data-day="{{.Day}}">
+        <td class="mono">{{.Label}}</td><td>{{.Weekday}}</td>
+        <td class="num"><b>{{.PV}}</b></td><td class="num dim">{{.UV}}</td>
+      </tr>
+      {{end}}
+      {{end}}
+    </table>
+    </div></div>
+  </div>
+
+  <div class="card">
     <header><span class="t">热门路径 TOP 20</span><span class="hint">{{.WinLabel}}窗口 · 按 PV 排序</span></header>
     <div class="body tight"><div class="tbl-wrap">
     <table class="tbl" id="tbl-paths">
@@ -81,6 +103,57 @@
     </div></div>
   </div>
 
+  <div class="card">
+    <header><span class="t">国家 / 地区 TOP 20</span><span class="hint">{{.WinLabel}}窗口 · 按 IP 去重 · Cloudflare 归属</span></header>
+    <div class="body tight"><div class="tbl-wrap">
+    <table class="tbl">
+      <tr><th>国家 / 地区</th><th style="width:90px;">PV</th><th style="width:70px;">UV</th><th style="width:34%;">占比</th></tr>
+      {{range .Countries}}
+      <tr>
+        <td><b>{{.Name}}</b> <span class="mono dim">{{.Code}}</span></td>
+        <td class="num"><b>{{.PV}}</b></td>
+        <td class="num dim">{{.UV}}</td>
+        <td><div class="share-track"><span class="share-fill" style="width:{{.Width}}%"></span><span class="share-n num">{{.Share}}%</span></div></td>
+      </tr>
+      {{else}}<tr><td colspan="4"><div class="empty">该时间窗暂无浏览记录</div></td></tr>{{end}}
+    </table>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <header><span class="t">搜索引擎</span><span class="hint">{{.WinLabel}}窗口 · 按 referrer 识别</span></header>
+    <div class="body tight"><div class="tbl-wrap">
+    <table class="tbl">
+      <tr><th>引擎</th><th style="width:90px;">PV</th><th style="width:70px;">UV</th><th style="width:34%;">占比</th></tr>
+      {{range .Engines}}
+      <tr>
+        <td><b>{{.Name}}</b></td>
+        <td class="num"><b>{{.PV}}</b></td>
+        <td class="num dim">{{.UV}}</td>
+        <td><div class="share-track"><span class="share-fill ref" style="width:{{.Width}}%"></span><span class="share-n num">{{.Share}}%</span></div></td>
+      </tr>
+      {{else}}<tr><td colspan="4"><div class="empty">该时间窗暂无搜索引擎来源</div></td></tr>{{end}}
+    </table>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <header><span class="t">搜索关键字 TOP 20</span><span class="hint">百度/搜狗/360 等仍回传关键字 · Google/Bing 只送来源域名</span></header>
+    <div class="body tight"><div class="tbl-wrap">
+    <table class="tbl">
+      <tr><th>引擎</th><th>关键字</th><th style="width:90px;">PV</th><th style="width:70px;">UV</th></tr>
+      {{range .Keywords}}
+      <tr>
+        <td>{{.EngineName}}</td>
+        <td class="mono">{{.Keyword}}</td>
+        <td class="num"><b>{{.PV}}</b></td>
+        <td class="num dim">{{.UV}}</td>
+      </tr>
+      {{else}}<tr><td colspan="4"><div class="empty">暂无关键字记录（多数海外引擎出于隐私策略不再回传）</div></td></tr>{{end}}
+    </table>
+    </div></div>
+  </div>
+
   {{if .IsBlog}}
   <div class="card">
     <header><span class="t">剧集下载量</span><span class="hint">{{.WinLabel}}窗口 · 按次数排序</span></header>
@@ -97,6 +170,25 @@
       </div>
       {{else}}<div class="empty">暂无下载记录</div>{{end}}
     </div>
+  </div>
+  {{end}}
+
+  {{if .IsBlog}}
+  <div class="card">
+    <header><span class="t">下载来源国家</span><span class="hint">{{.WinLabel}}窗口 · 按 IP 去重</span></header>
+    <div class="body tight"><div class="tbl-wrap">
+    <table class="tbl">
+      <tr><th>国家 / 地区</th><th style="width:90px;">次数</th><th style="width:70px;">访客</th><th style="width:34%;">占比</th></tr>
+      {{range .DownloadCountries}}
+      <tr>
+        <td><b>{{.Name}}</b> <span class="mono dim">{{.Code}}</span></td>
+        <td class="num"><b>{{.PV}}</b></td>
+        <td class="num dim">{{.UV}}</td>
+        <td><div class="share-track"><span class="share-fill" style="width:{{.Width}}%"></span><span class="share-n num">{{.Share}}%</span></div></td>
+      </tr>
+      {{else}}<tr><td colspan="4"><div class="empty">暂无下载记录</div></td></tr>{{end}}
+    </table>
+    </div></div>
   </div>
   {{end}}
 
