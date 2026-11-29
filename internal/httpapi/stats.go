@@ -3,10 +3,26 @@ package httpapi
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/iamshaynez/xiaowenz-blog-core/internal/sysconfig"
 )
+
+// cfCountryRE accepts Cloudflare's country values: ISO-3166-1 alpha-2 plus
+// pseudo-codes like "T1" (Tor). Anything else — and there is no header at all
+// off-Cloudflare — yields "" (shown as 未知). CF overwrites client-sent CF-*
+// headers, so the value is trustworthy at the origin.
+var cfCountryRE = regexp.MustCompile(`^[A-Z0-9]{2}$`)
+
+// normalizeCountry lowercases/uppercases and validates the CF-IPCountry header.
+func normalizeCountry(v string) string {
+	v = strings.ToUpper(strings.TrimSpace(v))
+	if !cfCountryRE.MatchString(v) {
+		return ""
+	}
+	return v
+}
 
 // handlePageview records a pageview unless DNT is set (SPEC §3.3).
 //
@@ -42,7 +58,7 @@ func (s *Server) handlePageview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "path required")
 		return
 	}
-	if err := s.store.RecordPageview(site, req.Path, req.Referrer, s.ipHash(r), r.UserAgent()); err != nil {
+	if err := s.store.RecordPageview(site, req.Path, req.Referrer, s.ipHash(r), r.UserAgent(), normalizeCountry(r.Header.Get("CF-IPCountry"))); err != nil {
 		s.log.Error("record pageview", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal error")
 		return

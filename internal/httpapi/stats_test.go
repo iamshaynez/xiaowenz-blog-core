@@ -69,6 +69,63 @@ func TestPageviewRequiresPath(t *testing.T) {
 	}
 }
 
+// ── 国家维度：CF-IPCountry 请求头 ───────────────────────────────────
+
+// Cloudflare 在源站可见 CF-IPCountry：小写归一为大写落库；非法值与缺失
+// 头都落空串（展示层显示「未知」）。CF 会覆写客户端伪造的 CF-* 头。
+func TestPageviewCountryFromHeader(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	for _, x := range []struct{ header, want string }{
+		{"jp", "JP"},
+		{"T1", "T1"},  // Tor 出口
+		{"XYZAB", ""}, // 非 2 字符：不可信，不落库
+		{"", ""},      // 缺失头（本地开发不经 CF）
+	} {
+		headers := map[string]string{"Origin": "https://site.test"}
+		if x.header != "" {
+			headers["CF-IPCountry"] = x.header
+		}
+		rec := doJSON(t, srv, http.MethodPost, "/api/pv",
+			map[string]string{"path": "/c/" + x.want}, headers)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("header %q: status = %d, want 204", x.header, rec.Code)
+		}
+	}
+	rows, err := st.CountryStats("", 0, 20)
+	if err != nil {
+		t.Fatalf("CountryStats: %v", err)
+	}
+	got := map[string]int{}
+	for _, r := range rows {
+		got[r.Country] = r.PV
+	}
+	if got["JP"] != 1 || got["T1"] != 1 || got[""] != 2 {
+		t.Errorf("country buckets = %v, want JP=1 T1=1 未知=2", got)
+	}
+}
+
+// 下载请求同样携带国家头：剧集下载的国家维度跟着落库。
+func TestDownloadCountryFromHeader(t *testing.T) {
+	srv, st, _ := newTestServer(t)
+	if err := st.CreateMedia("audio/ep9.mp3", "https://media.test/audio/ep9.mp3", 100, "audio/mpeg"); err != nil {
+		t.Fatalf("seed media: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/a/ep9.mp3", nil)
+	req.Header.Set("CF-IPCountry", "us")
+	rec := httptest.NewRecorder()
+	srv.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("status = %d, want 302", rec.Code)
+	}
+	rows, err := st.DownloadCountryStats(0, 20)
+	if err != nil {
+		t.Fatalf("DownloadCountryStats: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Country != "US" || rows[0].PV != 1 {
+		t.Errorf("download countries = %+v, want US=1", rows)
+	}
+}
+
 // ── 多站打点：sendBeacon 形态 + Origin 门禁 ─────────────────────────
 
 // doBeacon 模拟 navigator.sendBeacon：text/plain 文本体（简单请求，无预检）。

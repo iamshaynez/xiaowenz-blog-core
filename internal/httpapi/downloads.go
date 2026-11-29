@@ -20,7 +20,7 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
-	counted, err := s.store.RecordDownloadDedup(slug, s.ipHash(r), r.UserAgent(), r.Referer())
+	counted, err := s.store.RecordDownloadDedup(slug, s.ipHash(r), r.UserAgent(), r.Referer(), normalizeCountry(r.Header.Get("CF-IPCountry")))
 	if err != nil {
 		s.log.Error("record download", "err", err, "slug", slug)
 	} else if counted {

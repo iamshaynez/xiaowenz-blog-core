@@ -17,7 +17,7 @@ func TestRecordDownloadDedupIsAtomic(t *testing.T) {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
-			counted, err := s.RecordDownloadDedup("ep-race", "same-ip-hash", "ua", "ref")
+			counted, err := s.RecordDownloadDedup("ep-race", "same-ip-hash", "ua", "ref", "")
 			if err != nil {
 				t.Errorf("RecordDownloadDedup: %v", err)
 				return
