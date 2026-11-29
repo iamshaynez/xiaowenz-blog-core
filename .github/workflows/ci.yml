@@ -30,7 +30,8 @@ jobs:
       - run: docker build .
 
   # push main（go + docker 双 job 全绿后）→ 受限 SSH 把 commit sha 传给 hk-dev
-  # 上的 build.sh（authorized_keys 强制命令锁定；sha 只认 40 位十六进制）——
+  # 上的 build.sh（authorized_keys 强制命令锁定；sha 只认 40 位十六进制；sshd
+  # 只监听 3355，故 -p 3355——2026-11 服务器重置后 22 端口不再开放）——
   # 服务器侧完成 拉源码 → docker build → 推 ACR → deploy.sh（pull + up + 冒烟）。
   # 构建推送放服务器侧的原因：GitHub 美国 runner 推 ACR(cn-heyuan) 端点 blob
   # 上传停滞（novel-universe 四连 30 分钟超时复现），服务器→ACR 实测秒级——
@@ -65,6 +66,6 @@ jobs:
           chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
           # 密钥在服务器侧被强制命令接管：远程命令即目标 sha（build.sh 经
           # $SSH_ORIGINAL_COMMAND 读取并校验 40 位十六进制，其余一律拒绝）
-          ssh -F /dev/null -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
+          ssh -F /dev/null -p 3355 -i ~/.ssh/deploy_key -o IdentitiesOnly=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" "$GITHUB_SHA"
