@@ -33,8 +33,10 @@ func TestStatsPageRichAnalytics(t *testing.T) {
 
 	for _, want := range []string{
 		`data-days="1"`, `data-days="7"`, `data-days="30"`, `data-days="90"`, // 时间窗快速筛选
-		"data-day=",         // 时间线列
-		"tl-num",            // 时间线柱子标数字，不是光秃秃的 bar
+		`id="ts-svg"`,       // 时序折线图 SVG
+		"window.TS_DATA",    // 图表数据内嵌
+		"本站（",               // 本站序列（图例 + JSON）
+		`"pv":`,             // 序列数据点
 		"/blog/rocket.html", // 路径维度
 		"google.com",        // 来源维度
 		"直接访问",              // 空 referrer 的展示名
@@ -71,6 +73,8 @@ func TestStatsPage24hQuickRange(t *testing.T) {
 	for _, want := range []string{
 		`class="on" data-days="1"`, // 24 小时 chip 处于选中态
 		"时",                        // 小时粒度 x 轴标签
+		`"` + time.Now().Format("2006-01-02 15") + `"`, // 图表小时键（HH 粒度）
+		`data-metric="pv"`, `data-metric="uv"`, // PV/UV 指标切换
 		"/blog/fresh.html",
 		"x.com",
 		"24 小时", // 概要卡片的窗口文案
