@@ -199,15 +199,21 @@ select { width: auto; min-width: 120px; }
 .bar-row .n { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); font-weight: 600; }
 @keyframes bar-reveal { from { opacity: .4; transform: scaleX(0); } to { opacity: 1; transform: scaleX(1); } }
 
-/* ── 时间线（列图）── */
-.timeline { display: flex; align-items: flex-end; gap: 2px; height: 160px; padding-top: 6px; }
-.tl-col { flex: 1 1 0; min-width: 3px; display: flex; flex-direction: column; align-items: center; height: 100%; }
-.tl-bar { position: relative; flex: 1; width: 100%; max-width: 26px; display: flex; align-items: flex-end; justify-content: center; gap: 1.5px; }
-.tl-bar .pv, .tl-bar .uv { display: block; width: 42%; max-width: 10px; border-radius: 2px 2px 0 0; min-height: 0; }
-.tl-bar .pv { background: var(--brand); }
-.tl-bar .uv { background: var(--ok); opacity: .9; }
-.tl-num { font-size: 9px; color: var(--ink-soft); font-variant-numeric: tabular-nums; height: 12px; line-height: 12px; white-space: nowrap; }
-.tl-label { font-size: 9px; color: var(--ink-faint); font-variant-numeric: tabular-nums; height: 14px; line-height: 14px; white-space: nowrap; }
+/* ── 流量时序折线图（多域名序列，内联 SVG + vanilla JS）── */
+.ts-wrap { position: relative; }
+.ts-wrap svg { width: 100%; height: auto; display: block; }
+.ts-tick { font-size: 10px; fill: var(--ink-faint, #999); font-variant-numeric: tabular-nums; }
+.ts-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.ts-chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 3px 10px;
+  border: 1px solid rgba(128,128,128,.25); border-radius: 999px; background: transparent;
+  color: inherit; font-family: inherit; cursor: pointer; }
+.ts-chip i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; flex: none; }
+.ts-chip.off { opacity: .4; text-decoration: line-through; }
+.ts-tip { position: absolute; pointer-events: none; z-index: 5; min-width: 140px;
+  background: var(--paper, #fff); border: 1px solid rgba(128,128,128,.3); border-radius: 6px;
+  padding: 6px 10px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.ts-tip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 5px; }
+.ts-tip-d { font-weight: 600; margin-bottom: 3px; font-variant-numeric: tabular-nums; }
 
 /* ── 占比条（路径/来源行内）── */
 .share-track { position: relative; height: 14px; border-radius: 999px; background: var(--panel); overflow: hidden; min-width: 80px; }

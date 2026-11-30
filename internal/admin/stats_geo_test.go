@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/iamshaynez/xiaowenz-blog-core/internal/sysconfig"
 )
 
 // 统计页的国家维度：CF-IPCountry 按码聚合出 PV/UV 与占比条，中文名展示，
@@ -105,8 +107,9 @@ func TestStatsPageSearchKeywordsEmpty(t *testing.T) {
 	}
 }
 
-// 每日明细：近窗口逐日 PV/UV 表格（倒序），24 小时窗口给出逐小时行。
-func TestStatsPageDailyDetailTable(t *testing.T) {
+// 流量时序折线图：时间线与每日明细合并而来——全部注册域名各一条序列、
+// 窗口内补零连续、24 小时窗口切小时键；无注册站时只有本站一条序列。
+func TestStatsPageTimeseriesChart(t *testing.T) {
 	fx := newAdminFixture(t)
 	if err := fx.store.RecordPageview("", "/a", "", "ip1", "ua", ""); err != nil {
 		t.Fatal(err)
@@ -119,34 +122,57 @@ func TestStatsPageDailyDetailTable(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "每日明细") {
-		t.Error("统计页缺每日明细卡")
+	if !strings.Contains(body, "流量时序") {
+		t.Error("统计页缺流量时序卡")
 	}
-	for _, want := range []string{"星期", "daily-row"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("每日明细表缺 %q", want)
-		}
+	if !strings.Contains(body, `"`+time.Now().Format("2006-01-02")+`"`) {
+		t.Error("图表 JSON 缺今日键")
 	}
-	// 倒序：今天的日期行出现在最早的窗口日期行之前（只看每日明细表内，
-	// 上方时间线卡的 data-day 是正序的）。
-	tblStart := strings.Index(body, "tbl-daily")
-	todayFull := time.Now().Format("2006-01-02")
-	earliestFull := time.Now().AddDate(0, 0, -6).Format("2006-01-02")
-	it := strings.Index(body[tblStart:], `data-day="`+todayFull+`"`)
-	ie := strings.Index(body[tblStart:], `data-day="`+earliestFull+`"`)
-	if it == -1 || ie == -1 || it > ie {
-		t.Errorf("每日明细应倒序（今天 %q 应先于最早 %q 出现）", todayFull, earliestFull)
+	// 近 7 天窗口：since..today 补零成 8 个点。
+	if got := strings.Count(body, `"d":`); got < 8 {
+		t.Errorf("图表数据点 = %d, want >= 8（7 天窗口补零连续）", got)
+	}
+	// 无注册站：只有本站（key=""）一条序列。
+	if got := strings.Count(body, `"key":""`); got != 1 {
+		t.Errorf("本站序列数 = %d, want 1", got)
 	}
 
-	// 24 小时窗口：明细行以小时为粒度。
+	// 24 小时窗口：键切到小时粒度。
 	req = authed(http.MethodGet, "/admin/stats/html?days=1", nil, login(t, fx.handler))
 	rec = httptest.NewRecorder()
 	fx.handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("24h status = %d", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "hourly-row") {
-		t.Error("24 小时窗口的每日明细应为逐小时行")
+	if !strings.Contains(rec.Body.String(), `"`+time.Now().Format("2006-01-02 15")+`"`) {
+		t.Error("24 小时窗口的图表键应为小时粒度")
+	}
+}
+
+// 折线图始终包含全部注册域名（不受 ?site= 过滤），图例负责隔离单站。
+func TestStatsPageTimeseriesAllDomains(t *testing.T) {
+	fx := newAdminFixture(t)
+	if err := sysconfig.SaveStatsSites(fx.store, []string{"ask.xiaowenz.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.store.RecordPageview("", "/blog", "", "h1", "ua", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := fx.store.RecordPageview("ask.xiaowenz.com", "/q", "", "a1", "ua", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := httptest.NewRecorder()
+	req := authed(http.MethodGet, "/admin/stats/html?days=7&site=ask.xiaowenz.com", nil, login(t, fx.handler))
+	fx.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"key":""`, `"key":"ask.xiaowenz.com"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("过滤视图的图表缺序列 %s（图应含全部注册域名）", want)
+		}
 	}
 }
 
