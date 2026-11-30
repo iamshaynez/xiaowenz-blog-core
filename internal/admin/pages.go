@@ -4,7 +4,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
-	"github.com/iamshaynez/xiaowenz-blog-core/internal/store"
+	"html/template"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/iamshaynez/xiaowenz-blog-core/internal/store"
+	"github.com/iamshaynez/xiaowenz-blog-core/internal/sysconfig"
 )
 
 // dashboard shows the §4 headline numbers.
@@ -288,9 +291,9 @@ func (h *Handler) statsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// ── 时间线（补零成连续序列）＋ 路径/来源维度 ──
-	// 24 小时窗口切到小时粒度，否则柱子只有一两根。
-	cols, err := h.timelineCols(site, since, now, days)
+	// ── 流量时序折线图：全部注册域名各一条序列（不受 ?site= 过滤，
+	// 图例负责隔离）＋ 路径/来源维度。24 小时窗口切到小时粒度。──
+	tsJSON, err := h.timeseriesJSON(now, since, days)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "query failed")
 		return
@@ -367,23 +370,7 @@ func (h *Handler) statsPage(w http.ResponseWriter, r *http.Request) {
 		keywords = append(keywords, KeywordRow{EngineName: engineName(k.Engine), Keyword: k.Keyword, PV: k.PV, UV: k.UV})
 	}
 
-	// 每日明细：直接复用时间线已补零的序列倒序（模板不做算术，24 小时
-	// 窗口即逐小时行），星期按行内日期换算。
-	daily := make([]DayRow, 0, len(cols))
-	for i := len(cols) - 1; i >= 0; i-- {
-		c := cols[i]
-		hourly := len(c.Day) > 10
-		label, weekday := c.Day, "—"
-		if day, err := time.ParseInLocation("2006-01-02", c.Day[:10], time.Local); err == nil {
-			label = day.Format("01-02")
-			if hourly {
-				label += " " + c.Day[11:13] + "时"
-			} else {
-				weekday = weekdays[day.Weekday()]
-			}
-		}
-		daily = append(daily, DayRow{Day: c.Day, Label: label, Weekday: weekday, PV: c.PV, UV: c.UV, Hourly: hourly})
-	}
+	// 每日明细已并入流量时序折线图（悬浮提示承担逐点数值）。
 
 	var downloadCountries []CountryRow
 	if isBlog {
@@ -435,11 +422,109 @@ func (h *Handler) statsPage(w http.ResponseWriter, r *http.Request) {
 	h.render(w, "stats.html", map[string]any{
 		"Title": "统计", "PV30": pv, "UV30": uv, "Days": days, "WinLabel": winLabel,
 		"ActiveSubs": active, "PendingComments": pending, "Downloads": downloads,
-		"Timeline": cols, "Paths": paths, "Referrers": refs, "Sites": sites,
+		"TSJSON": tsJSON, "Paths": paths, "Referrers": refs, "Sites": sites,
 		"Countries": countries, "Engines": engines, "Keywords": keywords,
-		"Daily": daily, "DownloadCountries": downloadCountries,
-		"SiteParam": site, "SiteLabel": siteLabel, "IsBlog": isBlog,
+		"DownloadCountries": downloadCountries,
+		"SiteParam":         site, "SiteLabel": siteLabel, "IsBlog": isBlog,
 	})
+}
+
+// tsPoint / tsSeries 是流量时序折线图的数据行：一个注册域名一条序列，窗口
+// 内补零成连续点（D 为 "2006-01-02"，24 小时窗为 "2006-01-02 15"）。
+type tsPoint struct {
+	D  string `json:"d"`
+	PV int    `json:"pv"`
+	UV int    `json:"uv"`
+}
+
+type tsSeries struct {
+	Key    string    `json:"key"` // site 原值（空串 = 本站博客）
+	Name   string    `json:"name"`
+	Points []tsPoint `json:"points"`
+}
+
+// timeseriesJSON builds the multi-domain timeseries embedded in the stats
+// page: the blog plus every console-registered stats site, each zero-filled
+// across the window. Load failure of the domain list degrades to blog-only
+// (fail closed, same as the beacon gate).
+func (h *Handler) timeseriesJSON(now, since time.Time, days int) (template.JS, error) {
+	siteHost := ""
+	if u, err := url.Parse(h.cfg.SiteURL); err == nil {
+		siteHost = strings.ToLower(u.Hostname())
+	}
+
+	domains, err := sysconfig.LoadStatsSites(h.store)
+	if err != nil {
+		h.log.Error("load stats sites", "err", err)
+		domains = nil
+	}
+	sort.Strings(domains)
+
+	type keyTime struct{ site, t string }
+	lookup := map[keyTime]tsPoint{}
+	addPoint := func(site, t string, pv, uv int) {
+		lookup[keyTime{site, t}] = tsPoint{D: t, PV: pv, UV: uv}
+	}
+
+	hourly := days == 1
+	if hourly {
+		rows, err := h.store.SiteTimeseriesHourly(since.Unix())
+		if err != nil {
+			return "", fmt.Errorf("site timeseries hourly: %w", err)
+		}
+		for _, r := range rows {
+			addPoint(r.Site, r.Hour, r.PV, r.UV)
+		}
+	} else {
+		rows, err := h.store.SiteTimeseries(since.Unix())
+		if err != nil {
+			return "", fmt.Errorf("site timeseries: %w", err)
+		}
+		for _, r := range rows {
+			addPoint(r.Site, r.Day, r.PV, r.UV)
+		}
+	}
+
+	keys := make([]string, 0, len(domains)+1)
+	names := map[string]string{"": "本站（" + siteHost + "）"}
+	keys = append(keys, "")
+	for _, d := range domains {
+		keys = append(keys, d)
+		names[d] = d
+	}
+
+	var axis []string
+	if hourly {
+		for i := 0; ; i++ {
+			h0 := since.Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
+			if h0.After(now) {
+				break
+			}
+			axis = append(axis, h0.Format("2006-01-02 15"))
+		}
+	} else {
+		for i := 0; i <= days; i++ {
+			axis = append(axis, since.AddDate(0, 0, i).Format("2006-01-02"))
+		}
+	}
+
+	series := make([]tsSeries, 0, len(keys))
+	for _, k := range keys {
+		pts := make([]tsPoint, 0, len(axis))
+		for _, t := range axis {
+			p, ok := lookup[keyTime{k, t}]
+			if !ok {
+				p = tsPoint{D: t}
+			}
+			pts = append(pts, p)
+		}
+		series = append(series, tsSeries{Key: k, Name: names[k], Points: pts})
+	}
+	b, err := json.Marshal(series)
+	if err != nil {
+		return "", fmt.Errorf("marshal timeseries: %w", err)
+	}
+	return template.JS(b), nil
 }
 
 // siteView 是多站总览表的一行（site=空 显示为本站域名；Key 为 URL 参数
@@ -449,103 +534,6 @@ type siteView struct {
 	TodayPV, TodayUV int
 	WeekPV, WeekUV   int
 	MonthPV, MonthUV int
-}
-
-// timelineCols 补零成连续序列；days==1 用小时粒度（日粒度在 24 小时窗口
-// 只剩一两根柱子）。ShowNum 标记需要在柱顶标出 PV 数字的列。site 透传给
-// store 的站点过滤查询。
-func (h *Handler) timelineCols(site string, since, now time.Time, days int) ([]DayCol, error) {
-	heights := func(pv, uv, maxPV int) (int, int) {
-		if maxPV == 0 {
-			return 0, 0
-		}
-		pvh := pv * 100 / maxPV
-		uvh := uv * 100 / maxPV
-		if pv > 0 && pvh < 2 {
-			pvh = 2
-		}
-		if uv > 0 && uvh < 2 {
-			uvh = 2
-		}
-		return pvh, uvh
-	}
-
-	if days == 1 {
-		sparse, err := h.store.PageviewTimeseriesHourly(site, since.Unix())
-		if err != nil {
-			return nil, err
-		}
-		byHour := map[string]store.HourStat{}
-		maxPV := 0
-		for _, hv := range sparse {
-			byHour[hv.Hour] = hv
-			if hv.PV > maxPV {
-				maxPV = hv.PV
-			}
-		}
-		var cols []DayCol
-		for i := 0; ; i++ {
-			h0 := since.Truncate(time.Hour).Add(time.Duration(i) * time.Hour)
-			if h0.After(now) {
-				break
-			}
-			key := h0.Format("2006-01-02 15")
-			hv := byHour[key]
-			pvh, uvh := heights(hv.PV, hv.UV, maxPV)
-			label := ""
-			if i%3 == 0 {
-				label = h0.Format("15") + "时"
-			}
-			cols = append(cols, DayCol{
-				Day: key, Label: label, PV: hv.PV, UV: hv.UV, PVH: pvh, UVH: uvh,
-				ShowNum: hv.PV > 0,
-			})
-		}
-		return cols, nil
-	}
-
-	sparse, err := h.store.PageviewTimeseries(site, since.Unix())
-	if err != nil {
-		return nil, err
-	}
-	byDay := map[string]store.DayStat{}
-	maxPV := 0
-	for _, d := range sparse {
-		byDay[d.Day] = d
-		if d.PV > maxPV {
-			maxPV = d.PV
-		}
-	}
-	labelEvery := days / 8
-	if labelEvery < 1 {
-		labelEvery = 1
-	}
-	cols := make([]DayCol, 0, days+1)
-	for i := 0; i <= days; i++ {
-		day := since.AddDate(0, 0, i)
-		key := day.Format("2006-01-02")
-		d := byDay[key]
-		pvh, uvh := heights(d.PV, d.UV, maxPV)
-		label := ""
-		if i%labelEvery == 0 || i == days {
-			label = day.Format("01-02")
-		}
-		// 90 天窗口的柱宽只有十几像素，只在带刻度的列标数字，其余靠 title 提示。
-		showNum := d.PV > 0 && (days <= 30 || label != "")
-		cols = append(cols, DayCol{
-			Day: key, Label: label, PV: d.PV, UV: d.UV, PVH: pvh, UVH: uvh, ShowNum: showNum,
-		})
-	}
-	return cols, nil
-}
-
-// DayCol 是时间线的一列：日期（或小时）、PV/UV 及其条高百分比、稀疏 x 轴
-// 标签，以及是否在柱顶标出 PV 数字。
-type DayCol struct {
-	Day, Label string
-	PV, UV     int
-	PVH, UVH   int
-	ShowNum    bool
 }
 
 // PathRow / RefRow 是带占比与条宽的展示行。
@@ -578,17 +566,6 @@ type KeywordRow struct {
 	EngineName, Keyword string
 	PV, UV              int
 }
-
-// DayRow 是每日明细的一行：时间线序列倒序而来。Hourly 标记 24 小时窗口
-// 的逐小时行（模板据此区分行样式）。Weekday 按行内日期换算。
-type DayRow struct {
-	Day, Label, Weekday string
-	PV, UV              int
-	Hourly              bool
-}
-
-// weekdays 把 time.Weekday 换算成中文星期。
-var weekdays = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 
 // engineNames 把搜索引擎 id 翻成中文展示名，未收录的原样显示。
 var engineNames = map[string]string{
